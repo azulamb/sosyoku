@@ -12,6 +12,9 @@ import {
   createShortcutAssignment,
   defaultShortcuts,
   formatBinding,
+  gamepadBindingToken,
+  matchesBinding,
+  readActiveGamepadBindings,
   SHORTCUT_DEFINITIONS,
   type ShortcutActionId,
   type ShortcutAssignment,
@@ -352,6 +355,54 @@ function buildShortcutsContent(
   conflictMsg.style.cssText = 'color:var(--danger); font-size:12px; min-height:16px; margin-top:8px;';
 
   let stopRecording: (() => void) | null = null;
+  const bindingElements = new Map<string, HTMLSpanElement>();
+  const animations = new Map<string, Animation>();
+  const flashBinding = (id: string) => {
+    const element = bindingElements.get(id);
+    if (!element) return;
+    animations.get(id)?.cancel();
+    animations.set(
+      id,
+      element.animate([
+        {
+          background: 'var(--accent)',
+          color: 'var(--accent-contrast)',
+          borderColor: 'var(--accent)',
+          boxShadow: '0 0 8px var(--accent)',
+        },
+        { background: 'var(--bg)', color: 'inherit', borderColor: 'var(--border)', boxShadow: 'none' },
+      ], { duration: 400, easing: 'ease-out' }),
+    );
+  };
+  const previewKeyboard = (event: KeyboardEvent) => {
+    if (!content.isConnected || stopRecording) return;
+    for (const assignment of current) {
+      if (assignment.binding && matchesBinding(event, assignment.binding)) {
+        event.preventDefault();
+        event.stopPropagation();
+        flashBinding(assignment.id);
+      }
+    }
+  };
+  globalThis.addEventListener('keydown', previewKeyboard, true);
+
+  let previewFrame = 0;
+  let previousGamepad = new Set(readActiveGamepadBindings().map(gamepadBindingToken));
+  const previewGamepad = () => {
+    const active = readActiveGamepadBindings();
+    if (content.isConnected && !stopRecording) {
+      for (const binding of active) {
+        if (previousGamepad.has(gamepadBindingToken(binding))) continue;
+        for (const assignment of current) {
+          if (assignment.binding && bindingsEqual(assignment.binding, binding)) flashBinding(assignment.id);
+        }
+      }
+    }
+    previousGamepad = new Set(active.map(gamepadBindingToken));
+    previewFrame = requestAnimationFrame(previewGamepad);
+  };
+  previewFrame = requestAnimationFrame(previewGamepad);
+
   const stopCapture = () => {
     const stop = stopRecording;
     stopRecording = null;
@@ -400,6 +451,9 @@ function buildShortcutsContent(
   };
 
   const render = () => {
+    for (const animation of animations.values()) animation.cancel();
+    animations.clear();
+    bindingElements.clear();
     list.innerHTML = '';
     for (const assignment of current) {
       const row = document.createElement('div');
@@ -425,6 +479,7 @@ function buildShortcutsContent(
       bindingEl.style.cssText =
         'font-family:monospace; font-size:12px; padding:5px 8px; border:1px solid var(--border); border-radius:4px; background:var(--bg); min-width:130px; text-align:center; flex:1 1 130px;';
       bindingEl.textContent = assignment.binding ? formatBinding(assignment.binding) : t('shortcut.unassigned');
+      bindingElements.set(assignment.id, bindingEl);
 
       const changeBtn = actionButton(t('shortcut.change'));
       changeBtn.addEventListener('click', () => startRecording(assignment.id, bindingEl));
@@ -489,7 +544,14 @@ function buildShortcutsContent(
 
   return {
     content,
-    dispose: stopCapture,
+    dispose: () => {
+      stopCapture();
+      globalThis.removeEventListener('keydown', previewKeyboard, true);
+      cancelAnimationFrame(previewFrame);
+      for (const animation of animations.values()) animation.cancel();
+      animations.clear();
+      bindingElements.clear();
+    },
     getShortcuts: () => {
       stopCapture();
       return current.flatMap((assignment) =>

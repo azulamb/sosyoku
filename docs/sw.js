@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sosyoku-2913b64cbe';
+const CACHE_NAME = 'sosyoku-b46deb5c91';
 const APP_SHELL = [
   './',
   './index.html',
